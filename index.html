@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Premium Shaxmat</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #18181b);
+      --text: var(--tg-theme-text-color, #f4f4f5);
+      --btn: var(--tg-theme-button-color, #2563eb);
+      --btn-text: var(--tg-theme-button-text-color, #ffffff);
+      --light: #f0d9b5;
+      --dark: #b58863;
+      --selected: rgba(255, 255, 0, 0.55);
+      --last: rgba(155, 199, 0, 0.45);
+      --hint: rgba(0, 0, 0, 0.25);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 12px;
+      gap: 12px;
+    }
+    .header {
+      width: 100%;
+      max-width: 400px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .status {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.1);
+      font-size: 13px;
+    }
+    .board {
+      width: 100%;
+      max-width: 400px;
+      aspect-ratio: 1 / 1;
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+      user-select: none;
+    }
+    .sq {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(28px, 9.5vw, 42px);
+      cursor: pointer;
+    }
+    .sq.light { background: var(--light); }
+    .sq.dark { background: var(--dark); }
+    .sq.selected::after, .sq.last-move::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+    }
+    .sq.last-move::after { background: var(--last); }
+    .sq.selected::after { background: var(--selected); }
+    .sq.hint::before {
+      content: "";
+      width: 28%;
+      height: 28%;
+      border-radius: 50%;
+      background: var(--hint);
+      position: absolute;
+      z-index: 2;
+    }
+    .piece { position: relative; z-index: 1; line-height: 1; }
+    .piece.white { color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; }
+    .piece.black { color: #111; }
+    .controls {
+      width: 100%;
+      max-width: 400px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--btn);
+      color: var(--btn-text);
+      cursor: pointer;
+    }
+    button.secondary {
+      background: rgba(255,255,255,0.12);
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span>♟️ Premium Shaxmat</span>
+    <span class="status" id="status">Sizning navbatingiz (Oq)</span>
+  </div>
+
+  <div class="board" id="board"></div>
+
+  <div class="controls">
+    <button class="secondary" onclick="undoMove()">↩️ Orqaga</button>
+    <button onclick="resetGame()">🔄 Yangi o'yin</button>
+  </div>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+
+    const game = new Chess();
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+
+    const symbols = {
+      p: "♟", r: "♜", n: "♞", b: "♝", q: "♛", k: "♚",
+      P: "♙", R: "♖", N: "♘", B: "♗", Q: "♕", K: "♔"
+    };
+    const files = ["a","b","c","d","e","f","g","h"];
+
+    let selectedSquare = null;
+    let legalTargets = [];
+    let lastMove = null;
+
+    function updateStatus() {
+      if (game.in_checkmate()) {
+        statusEl.textContent = game.turn() === "w" ? "Mat! Bot yutdi." : "Mat! Siz yutdingiz! 🎉";
+      } else if (game.in_draw() || game.in_stalemate()) {
+        statusEl.textContent = "Durang!";
+      } else if (game.in_check()) {
+        statusEl.textContent = game.turn() === "w" ? "Shoh! Sizning navbatingiz" : "Shoh! Bot o'ylamoqda...";
+      } else {
+        statusEl.textContent = game.turn() === "w" ? "Sizning navbatingiz (Oq)" : "Bot o'ylamoqda...";
+      }
+    }
+
+    function renderBoard() {
+      boardEl.innerHTML = "";
+      for (let r = 8; r >= 1; r--) {
+        for (let f = 0; f < 8; f++) {
+          const sqName = files[f] + r;
+          const sq = document.createElement("div");
+          const isLight = (r + f) % 2 !== 0;
+          sq.className = "sq " + (isLight ? "light" : "dark");
+
+          if (lastMove && (sqName === lastMove.from || sqName === lastMove.to)) {
+            sq.classList.add("last-move");
+          }
+          if (selectedSquare === sqName) {
+            sq.classList.add("selected");
+          }
+          if (legalTargets.includes(sqName)) {
+            sq.classList.add("hint");
+          }
+
+          const piece = game.get(sqName);
+          if (piece) {
+            const pEl = document.createElement("span");
+            pEl.className = "piece " + (piece.color === "w" ? "white" : "black");
+            pEl.textContent = symbols[piece.color === "w" ? piece.type.toUpperCase() : piece.type];
+            sq.appendChild(pEl);
+          }
+
+          sq.addEventListener("click", () => onSquareClick(sqName));
+          boardEl.appendChild(sq);
+        }
+      }
+      updateStatus();
+    }
+
+    function onSquareClick(sqName) {
+      if (game.game_over() || game.turn() !== "w") return;
+
+      if (selectedSquare && legalTargets.includes(sqName)) {
+        const move = game.move({ from: selectedSquare, to: sqName, promotion: "q" });
+        if (move) {
+          lastMove = { from: move.from, to: move.to };
+          selectedSquare = null;
+          legalTargets = [];
+          renderBoard();
+          if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
+          if (!game.game_over()) setTimeout(makeBotMove, 350);
+          return;
+        }
+      }
+
+      const piece = game.get(sqName);
+      if (piece && piece.color === "w") {
+        selectedSquare = sqName;
+        legalTargets = game.moves({ square: sqName, verbose: true }).map(m => m.to);
+      } else {
+        selectedSquare = null;
+        legalTargets = [];
+      }
+      renderBoard();
+    }
+
+    // Oddiy baholovchi AI (keyinroq Stockfish WASM ulash mumkin)
+    function makeBotMove() {
+      const moves = game.moves({ verbose: true });
+      if (!moves.length) return;
+      const pieceValues = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+      let bestMove = moves[Math.floor(Math.random() * moves.length)];
+      let bestScore = -1;
+      for (const m of moves) {
+        const score = m.captured ? pieceValues[m.captured] : 0;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMove = m;
+        }
+      }
+      const move = game.move(bestMove);
+      lastMove = { from: move.from, to: move.to };
+      renderBoard();
+    }
+
+    function undoMove() {
+      if (game.history().length >= 2) {
+        game.undo();
+        game.undo();
+        selectedSquare = null;
+        legalTargets = [];
+        const hist = game.history({ verbose: true });
+        lastMove = hist.length ? { from: hist[hist.length - 1].from, to: hist[hist.length - 1].to } : null;
+        renderBoard();
+      }
+    }
+
+    function resetGame() {
+      game.reset();
+      selectedSquare = null;
+      legalTargets = [];
+      lastMove = null;
+      renderBoard();
+    }
+
+    renderBoard();
+  </script>
+</body>
+</html>
